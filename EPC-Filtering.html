@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>EPC(파츠링크) 부품 필터링 시스템</title>
+<style>
+  body { font-family: 'Malgun Gothic', sans-serif; background: #f4f6f9; margin: 0; padding: 20px; color: #333; }
+  h1 { font-size: 20px; margin-bottom: 10px; color: #003057; }
+  .box { background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); margin-bottom: 15px; }
+  .box label { font-weight: bold; font-size: 14px; color: #003057; display: block; margin-bottom: 6px; }
+  .guide { font-size: 12px; color: #555; margin-bottom: 8px; }
+  textarea { width: 100%; height: 140px; padding: 10px; border: 2px solid #003057; border-radius: 6px; font-size: 12px; resize: vertical; box-sizing: border-box; font-family: monospace; }
+  .btn-area { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 15px; background: #fff; padding: 12px 15px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
+  .filter-group { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .item-input { width: 150px; padding: 7px 10px; border: 2px solid #003057; border-radius: 6px; font-size: 14px; font-weight: bold; }
+  button { background: #003057; color: #fff; border: none; padding: 9px 18px; font-size: 13px; font-weight: bold; border-radius: 6px; cursor: pointer; }
+  button:hover { background: #004c8c; }
+  button.reset { background: #6c757d; }
+  .result-box { background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
+  .code-summary { font-size: 13px; color: #222; margin-bottom: 12px; background: #eef2f7; padding: 12px; border-radius: 6px; border-left: 4px solid #003057; line-height: 1.6; }
+  .highlight-tag { display: inline-block; background: #fff; border: 1px solid #ccd6e0; padding: 2px 8px; border-radius: 4px; font-weight: bold; color: #003057; margin-right: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+  th, td { border: 1px solid #ddd; padding: 10px; text-align: left; vertical-align: top; }
+  th { background: #f1f3f5; font-weight: bold; }
+  tr.match { background-color: #d4edda; font-weight: bold; }
+  tr.unpainted { background-color: #fff3cd; }
+  tr.mismatch { color: #888; background-color: #fafafa; }
+  .badge { display: inline-block; padding: 3px 7px; border-radius: 4px; font-size: 11px; font-weight: bold; color: #fff; }
+  .badge-ok { background: #28a745; }
+  .badge-paint { background: #e0a800; color: #212529; }
+  .badge-no { background: #adb5bd; }
+  .copy-btn { background: #28a745; padding: 4px 8px; font-size: 11px; border-radius: 4px; margin-left: 6px; }
+  .copy-btn.copied { background: #1e7e34; }
+  .debug-cond { display: block; font-size: 11px; color: #c92a2a; font-weight: normal; margin-top: 4px; }
+  .debug-ok { display: block; font-size: 11px; color: #2b8a3e; font-weight: normal; margin-top: 4px; }
+</style>
+</head>
+<body>
+
+<h1>EPC(파츠링크) 부품 필터링 시스템</h1>
+
+<div class="box">
+  <label>EPC 화면 전체 붙여넣기 (Ctrl+A → Ctrl+C 후 아래 창에 Ctrl+V)</label>
+  <div class="guide">※ 좌측 차량정보 화면 "기술정보", "추가사양" 탭 클릭해 펼쳐진 상태에서 - 컨트롤+A로 전체 복사한 내용을 한 번에 붙여넣으세요. 차량 옵션과 부품표를 자동으로 분리해 AND/OR 조건을 계산합니다.</div>
+  <textarea id="allInput" oninput="processAll()" placeholder="웹 EPC 화면에서 Ctrl+A로 전체 선택 후 복사하여 여기에 붙여넣으세요."></textarea>
+</div>
+
+<div class="btn-area">
+  <div class="filter-group">
+    <label for="itemNoInput" style="font-weight:bold; font-size:14px; color:#003057;">도면 항목 번호:</label>
+    <input type="text" id="itemNoInput" class="item-input" oninput="processAll()" placeholder="예: 12 또는 1, 12">
+    <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+      <input type="checkbox" id="onlyMatchCheck" onchange="processAll()"> <strong>적용 가능만 보기</strong>
+    </label>
+  </div>
+  <div>
+    <button onclick="processAll()">다시 계산하기</button>
+    <button class="reset" onclick="resetAll()">전체 초기화</button>
+  </div>
+</div>
+
+<div class="result-box">
+  <div id="codeSummary" class="code-summary">데이터를 붙여넣으면 차량 정보와 매칭 결과가 자동으로 표시됩니다.</div>
+  <table id="resultTable">
+    <thead>
+      <tr>
+        <th style="width:65px;">항목</th>
+        <th style="width:95px;">판정</th>
+        <th style="width:165px;">부품 번호</th>
+        <th>부품명 및 제한 조건</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<script>
+function processAll() {
+  const rawText = document.getElementById('allInput').value;
+  const onlyMatch = document.getElementById('onlyMatchCheck').checked;
+  const targetItemRaw = document.getElementById('itemNoInput').value.trim().toUpperCase();
+  const targetItems = targetItemRaw ? targetItemRaw.split(/[\s,]+/).filter(Boolean) : [];
+  if (!rawText.trim()) return;
+
+  const vinMatch = rawText.match(/\b[A-Z0-9]{17}\b/);
+  const vin = vinMatch ? vinMatch[0] : '미인식';
+  const chassisMatch = rawText.match(/섀시\s*\n\s*(\d{6})/);
+  const chassisNum = chassisMatch ? parseInt(chassisMatch[1], 10) : (vin !== '미인식' ? parseInt(vin.slice(-6), 10) : NaN);
+  const colorMatch = rawText.match(/외관 색상\s*\n\s*(\d{3})\d{2}/);
+  const detectedColor = colorMatch ? colorMatch[1] : '';
+
+  const lines = rawText.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+  const vehicleCodes = new Set();
+  lines.forEach(line => {
+    if (/^[A-Z0-9]{4}$/i.test(line)) vehicleCodes.add(line.toUpperCase());
+  });
+  if (detectedColor) vehicleCodes.add(detectedColor);
+
+  const items = [];
+  let currentItem = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const prevLine = i > 0 ? lines[i - 1] : '';
+    if (prevLine.includes('엔진 부품 번호') || prevLine.includes('변속기 부품 번호') || prevLine.includes('스티어링 기어 제조 번호')) continue;
+
+    const partMatch = line.match(/^(\d{7,8})(?:\s*\([A-Z0-9]+\))?$/i);
+    if (partMatch) {
+      if (currentItem) items.push(currentItem);
+      const itemNo = /^[A-Z0-9]{1,3}$/i.test(prevLine) ? prevLine.toUpperCase() : '-';
+      currentItem = { itemNo: itemNo, partNo: partMatch[1], details: [] };
+    } else if (currentItem) {
+      const nextLine = i + 1 < lines.length ? lines[i + 1] : '';
+      if (/^[A-Z0-9]{1,3}$/i.test(line) && /^(\d{7,8})(?:\s*\([A-Z0-9]+\))?$/i.test(nextLine)) continue;
+      if (currentItem.details.join(' ').length < 600) currentItem.details.push(line);
+    }
+  }
+  if (currentItem) items.push(currentItem);
+
+
+  document.getElementById('codeSummary').innerHTML = `
+    <span class="highlight-tag">VIN: ${vin}</span>
+    <span class="highlight-tag">섀시(Ch): ${isNaN(chassisNum) ? '미인식' : String(chassisNum).padStart(6, '0')}</span>
+    <span class="highlight-tag">외관 컬러: ${detectedColor || '미인식'}</span>
+    <span class="highlight-tag">차량 옵션: ${vehicleCodes.size}개</span>
+    <span class="highlight-tag">감지된 부품: ${items.length}개</span>
+  `;
+
+  const tbody = document.querySelector('#resultTable tbody');
+  tbody.innerHTML = '';
+  items.forEach(item => {
+    if (targetItems.length > 0 && !targetItems.includes(item.itemNo)) return;
+    const fullText = item.details.join(' ');
+    const evalResult = checkCondition(fullText, vehicleCodes, detectedColor, chassisNum);
+    if (onlyMatch && evalResult.status === 'mismatch') return;
+
+    const tr = document.createElement('tr');
+    let badgeHtml = '';
+    if (evalResult.status === 'match') {
+      tr.className = 'match';
+      badgeHtml = '<span class="badge badge-ok">적용 가능</span>';
+    } else if (evalResult.status === 'unpainted') {
+      tr.className = 'unpainted';
+      badgeHtml = '<span class="badge badge-paint">미도장(호환)</span>';
+    } else {
+      tr.className = 'mismatch';
+      badgeHtml = '<span class="badge badge-no">불일치</span>';
+    }
+
+    tr.innerHTML = `
+      <td style="text-align:center; font-weight:bold; color:#003057;">${item.itemNo}</td>
+      <td>${badgeHtml}</td>
+      <td style="font-family:monospace; font-size:14px;">${item.partNo}<button class="copy-btn" onclick="copyPart(this, '${item.partNo}')">복사</button></td>
+      <td>${fullText}${evalResult.reason ? `<span class="${evalResult.status === 'mismatch' ? 'debug-cond' : 'debug-ok'}">${evalResult.reason}</span>` : ''}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function checkCondition(text, vehicleCodes, detectedColor, chassisNum) {
+  const colorMatch = text.match(/Colour code:\s*([A-Z0-9]{3})/i);
+  if (colorMatch) {
+    const reqColor = colorMatch[1].toUpperCase();
+    if (detectedColor && reqColor !== detectedColor) {
+      return { status: 'mismatch', reason: `컬러 불일치 (요구: ${reqColor} / 차량: ${detectedColor})` };
+    }
+  }
+
+  if (!isNaN(chassisNum)) {
+    const chMatch = text.match(/Ch\s*(\d{5,6})?\s*-\s*(\d{5,6})?/i);
+    if (chMatch) {
+      const minCh = chMatch[1] ? parseInt(chMatch[1], 10) : 0;
+      const maxCh = chMatch[2] ? parseInt(chMatch[2], 10) : 999999;
+      if (chassisNum < minCh || chassisNum > maxCh) {
+        return { status: 'mismatch', reason: `섀시 구간 불일치 (${chMatch[0]})` };
+      }
+    }
+  }
+
+  const variantIdx = text.search(/Variant code:/i);
+  if (variantIdx !== -1) {
+    const afterVariant = text.slice(variantIdx + 13).trim();
+    const tokenMatch = afterVariant.match(/^([A-Z0-9]{4}|\band\b|\bor\b|\bnot\b|\(|\)|\s)+/i);
+    if (tokenMatch) {
+      const rawExpr = tokenMatch[0].trim();
+      let expr = rawExpr
+        .replace(/\band\b/gi, ' && ')
+        .replace(/\bor\b/gi, ' || ')
+        .replace(/\bnot\b/gi, ' ! ')
+        .replace(/\b([A-Z0-9]{4})\b/gi, m => {
+          const u = m.toUpperCase();
+          if (u === 'TRUE' || u === 'FALS') return m;
+          return vehicleCodes.has(u) ? 'true' : 'false';
+        });
+      try {
+        if (/^[truefals&|!()\s]+$/.test(expr)) {
+          const isMatched = new Function(`return (${expr});`)();
+          return isMatched
+            ? { status: 'match', reason: `✓ 조건 일치: [${rawExpr}]` }
+            : { status: 'mismatch', reason: `✗ 조건 불일치: [${rawExpr}]` };
+        }
+      } catch (e) {
+        return { status: 'match', reason: `⚠ 수식 확인 필요: [${rawExpr}]` };
+      }
+    }
+  }
+
+  if (text.includes('도장 안되어 있음') || text.toLowerCase().includes('primed')) {
+    return { status: 'unpainted', reason: '미도장 부품' };
+  }
+  return { status: 'match', reason: '' };
+}
+
+function copyPart(btn, partNo) {
+  navigator.clipboard.writeText(partNo);
+  btn.innerText = '복사됨 ✓';
+  btn.classList.add('copied');
+  setTimeout(() => {
+    btn.innerText = '복사';
+    btn.classList.remove('copied');
+  }, 1200);
+}
+
+function resetAll() {
+  document.getElementById('allInput').value = '';
+  document.getElementById('itemNoInput').value = '';
+  document.querySelector('#resultTable tbody').innerHTML = '';
+  document.getElementById('codeSummary').innerText = '데이터를 붙여넣으면 차량 정보와 매칭 결과가 자동으로 표시됩니다.';
+}
+</script>
+</body>
+</html>
